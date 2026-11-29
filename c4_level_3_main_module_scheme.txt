@@ -1,0 +1,96 @@
+@startuml
+!include <C4/C4_Component>
+
+LAYOUT_TOP_DOWN()
+
+skinparam nodesep 80
+skinparam ranksep 100
+skinparam padding 15
+
+title C4 Level 3 — Components\nОсновной модуль поиска и ранжирования веб-страниц
+
+Container(backend, "Модуль обработки запроса", "Python/Filters/RegExp", "Передаёт обработанный запрос; получает результат поиска или ошибку")
+
+ContainerDb(primary_index, "БД основного модуля", "ClickHouse", "Тексты, эмбеддинги страниц, заранее извлечённые признаки и метаданные")
+
+Container(registry, "Реестр моделей", "", "Хранит версии моделей, статусы (включая production), метрики и пути до весов зарегистрированных моделей в S3")
+
+ContainerDb(s3, "Хранилище весов моделей", "S3", "Хранит веса зарегистрированных моделей, включая модели извлечения признаков и эмбеддингов")
+
+Container_Boundary(primary, "Основной модуль поиска и ранжирования") {
+
+  Component(orchestrator, "Оркестратор поиска", "Python", "Проверяет доступность БД основного и резервного модулей; Управляет загрузкой моделей, поиском top-M кандидатов, извлечением признаков и ранжированием; сортирует результаты и выбирает top-K лучших")
+
+  together {
+
+    Component(retrieval, "Поисковая ML-модель — генератор кандидатов", "Python/ML", "Вычисляет эмбеддинг запроса и использует векторный поиск по эмбеддингам страниц для получения top-M кандидатов")
+
+    Component(features, "Извлечение признаков для ранжирования", "Python/ML", "После отбора top-M извлекает признаки запроса и выбранных кандидатов для модели ранжирования")
+
+    Component(ranker, "Модель ранжирования", "Python/ML", "По признакам запроса и страниц вычисляет оценку релевантности каждого кандидата")
+
+  }
+
+  Component(model_loader, "Загрузчик моделей", "Python", "При запуске получает из реестра версии моделей со статусом production и заранее загружает все модели в память; переиспользует их при обработке запросов")
+
+}
+
+
+Rel_D(backend, orchestrator, "Передаёт обработанный запрос", "HTTPS", $tags="call")
+
+Rel_U(orchestrator, backend, "Возвращает top-K страниц с оценками или ошибку", "HTTPS", $tags="return")
+
+
+Rel(orchestrator, model_loader, "При запуске сервиса инициирует предварительную загрузку всех моделей", $tags="call")
+
+Rel(model_loader, retrieval, "Инициализирует модель генерации эмбеддингов загруженными весами", $tags="call")
+
+Rel(model_loader, orchestrator, "Подтверждает готовность всех моделей до обработки запросов", $tags="return")
+
+
+Rel_D(orchestrator, retrieval, "1. Передаёт входной запрос и запрашивает top-M кандидатов", $tags="call")
+
+Rel(retrieval, primary_index, "Передаёт эмбеддинг запроса для векторного поиска top-M", $tags="call")
+
+Rel(primary_index, retrieval, "Возвращает идентификаторы кандидатов и оценки близости", $tags="return")
+
+Rel_U(retrieval, orchestrator, "Возвращает не более чем M идентификаторов кандидатов и оценок близости", $tags="return")
+
+
+Rel(model_loader, features, "Инициализирует модели извлечения признаков загруженными весами", $tags="call")
+
+Rel(model_loader, ranker, "Инициализирует модель ранжирования загруженными весами", $tags="call")
+
+
+Rel(orchestrator, primary_index, "2. Запрашивает данные top-M кандидатов для извлечения признаков", $tags="call")
+
+Rel(primary_index, orchestrator, "Возвращает тексты, подготовленные признаки и метаданные кандидатов", $tags="return")
+
+
+Rel_D(orchestrator, features, "3. Передаёт запрос и данные top-M кандидатов для извлечения признаков", $tags="call")
+
+Rel_U(features, orchestrator, "Возвращает признаки запроса и выбранных кандидатов", $tags="return")
+
+
+Rel_D(orchestrator, ranker, "4. Передаёт признаки запроса, признаки кандидатов и оценки близости", $tags="call")
+
+Rel_U(ranker, orchestrator, "Возвращает оценки релевантности кандидатов", $tags="return")
+
+
+Rel(model_loader, registry, "При запуске получает из реестра версии моделей со статусом production и запрашивает их веса", $tags="call")
+
+Rel(registry, model_loader, "Возвращает веса и сведения о production-версиях моделей", $tags="return")
+
+Rel(registry, s3, "Запрашивает файлы весов по сохранённым путям", $tags="call")
+
+Rel(s3, registry, "Возвращает файлы весов моделей", $tags="return")
+
+
+Lay_R(retrieval, features)
+
+Lay_R(features, ranker)
+
+Lay_D(ranker, model_loader)
+
+SHOW_LEGEND()
+@enduml

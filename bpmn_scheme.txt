@@ -1,0 +1,177 @@
+@startdot
+digraph SearchProcess {
+
+  graph [
+    rankdir=TB,
+    compound=true,
+    newrank=true,
+    nodesep=1.0,
+    ranksep=1.2,
+    label="Поиск и ранжирование веб-страниц"
+  ];
+
+  node [shape=box, style=rounded];
+
+  subgraph cluster_request {
+    label="Сервис, получивший\nпоисковый запрос";
+    margin=35;
+    request [
+      shape=point,
+      style=invis,
+      label=""
+    ];
+  }
+
+  subgraph cluster_search {
+    label="Процесс поиска и ранжирование веб-страниц поисковой выдачи";
+    margin=45;
+    subgraph cluster_backend {
+      label="Модуль обработки запроса";
+      margin=40;
+      start [
+        shape=circle,
+        style=solid,
+        label="",
+        xlabel="Новый\nзапрос"
+      ];
+      primary_available [
+        shape=diamond,
+        style=solid,
+        label="Основной модуль\nдоступен?"
+      ];
+      bm25_available [
+        shape=diamond,
+        style=solid,
+        label="Резервный модуль\nдоступен?"
+      ];
+      merge [
+        shape=diamond,
+        style=solid,
+        label=""
+      ];
+      receive [
+        label="Получить ранжированный\nсписок страниц"
+      ];
+      send [
+        label="Передать топ ранжированного списка страниц\nпроцессам подготовки ответа"
+      ];
+      unavailable [
+        label="Сообщить о недоступности\nпоискового сервиса"
+      ];
+      success_end [
+        shape=circle,
+        style=solid,
+        label="",
+        penwidth=3,
+        xlabel="Список\nпередан"
+      ];
+      failure_end [
+        shape=circle,
+        style=solid,
+        label="",
+        penwidth=3,
+        xlabel="Недоступность\nсообщена"
+      ];
+    }
+    subgraph cluster_primary {
+      label="Основной модуль\nпоиска и ранжирования";
+      margin=40;
+      check_primary_db [
+        label="Проверить доступность\nбазы данных страниц"
+      ];
+      primary_db_available [
+        shape=diamond,
+        style=solid,
+        label="База данных страниц\nдоступна?"
+      ];
+      primary_candidates [
+        label="Вызвать поисковую ML-модель\nдля генерации кандидатов"
+      ];
+      primary_ranking [
+        label="Вызвать ML-модель\nдля ранжирования кандидатов"
+      ];
+    }
+    subgraph cluster_bm25 {
+      label="Резервный модуль\nпоиска и ранжирования";
+      margin=40;
+      check_bm25_db [
+        label="Проверить доступность\nбазы данных страниц"
+      ];
+      bm25_db_available [
+        shape=diamond,
+        style=solid,
+        label="База данных страниц\nдоступна?"
+      ];
+      reserve_candidates [
+        label="Найти кандидатов по лексическому индексу"
+      ];
+      reserve_ranking [
+        label="Вычислить BM25 score\nупорядочить кандидатов"
+      ];
+    }
+    start -> primary_available;
+    primary_available -> check_primary_db [label="Да"];
+    primary_available -> bm25_available [label="Нет"];
+    check_primary_db -> primary_db_available;
+    primary_db_available -> primary_candidates [label="Да"];
+    primary_db_available -> bm25_available [label="Нет"];
+    primary_candidates -> primary_ranking;
+    bm25_available -> check_bm25_db [label="Да"];
+    bm25_available -> unavailable [label="Нет"];
+    check_bm25_db -> bm25_db_available;
+    bm25_db_available -> reserve_candidates [label="Да"];
+    bm25_db_available -> unavailable [label="Нет"];
+    reserve_candidates -> reserve_ranking;
+    primary_ranking -> merge;
+    reserve_ranking -> merge;
+    merge -> receive -> send -> success_end;
+    unavailable -> failure_end;
+  }
+  subgraph cluster_response {
+    label="Процессы подготовки\nответа пользователю";
+    margin=35;
+    response [
+      shape=point,
+      style=invis,
+      label=""
+    ];
+  }
+  subgraph cluster_training {
+    label="Формирование\nобучающей выборки";
+    margin=35;
+    training [
+      shape=point,
+      style=invis,
+      label=""
+    ];
+  }
+  request -> start [style=invis, minlen=2];
+  send -> response [style=invis, minlen=2];
+  unavailable -> response [style=invis, minlen=2];
+  response -> training [style=invis, minlen=2];
+  edge [
+    style=dashed,
+    arrowtail=odot,
+    arrowhead=onormal,
+    dir=both,
+    constraint=false
+  ];
+  request -> start [
+    label="Текстовый запрос",
+    ltail=cluster_request
+  ];
+  send -> response [
+    label="Ранжированный\nсписок страниц",
+    lhead=cluster_response
+  ];
+  unavailable -> response [
+    label="Поисковый сервис\nнедоступен",
+    lhead=cluster_response
+  ];
+  response -> training [
+    label="Обратная связь\nпользователя",
+    ltail=cluster_response,
+    lhead=cluster_training
+  ];
+}
+@enddot
